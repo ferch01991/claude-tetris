@@ -1,0 +1,124 @@
+name: Claude Issue Triage
+
+on:
+  issues:
+    types: [opened, edited]
+
+jobs:
+  triage:
+    # Skip issues meant for the interactive @claude bot (handled by claude.yml) to avoid double processing.
+    if: |
+      !contains(github.event.issue.title, '@claude') &&
+      !contains(github.event.issue.body, '@claude')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Ensure label taxonomy exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          create_label() {
+            gh label create "$1" --color "$2" --description "$3" --force
+          }
+
+          # Type
+          create_label "bug" "d73a4a" "Something isn't working"
+          create_label "enhancement" "a2eeef" "New feature or request"
+          create_label "question" "d876e3" "Further information is requested"
+          create_label "documentation" "0075ca" "Improvements or additions to documentation"
+          create_label "refactor" "cfd3d7" "Code change that doesn't fix a bug or add a feature"
+
+          # Domain (Tetris-specific)
+          create_label "gameplay" "1d76db" "Core game mechanics (movement, rotation, collision, scoring)"
+          create_label "ui/ux" "fbca04" "Visual presentation, canvas rendering, styling"
+          create_label "performance" "5319e7" "Frame rate, loop timing, rendering efficiency"
+
+          # Priority
+          create_label "priority: high" "b60205" "Should be addressed soon"
+          create_label "priority: medium" "e99695" "Normal priority"
+          create_label "priority: low" "c5def5" "Nice to have"
+
+          # Complexity
+          create_label "complexity: low" "c2e0c6" "Small, isolated change"
+          create_label "complexity: medium" "f9d0c4" "Moderate change, touches a few functions"
+          create_label "complexity: high" "e11d21" "Significant change, touches core state/architecture"
+
+          # Status
+          create_label "needs-info" "ededed" "More information is needed from the reporter"
+
+      - name: Run Claude Code triage
+        id: claude-triage
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: |
+            You are triaging GitHub issue #${{ github.event.issue.number }} in the
+            ${{ github.repository }} repository (a vanilla JS Tetris implementation — see
+            CLAUDE.md for architecture: game.js holds all state as module-level `let`
+            variables, collide() is the single source of truth for collision, tryRotate()
+            does wall kicks, clearLines() handles scoring/leveling, loop() is the
+            requestAnimationFrame game loop).
+
+            Steps:
+            1. Read the issue with: gh issue view ${{ github.event.issue.number }} --json title,body,comments
+            2. Read CLAUDE.md and, as needed, game.js/index.html/style.css to ground your
+               diagnosis in the real code (reference actual function/variable names).
+            3. Detect the language the issue is written in, and write your comment in that
+               same language.
+
+            Labels (apply via `gh issue edit ${{ github.event.issue.number }} --add-label "..."`):
+            - Choose ONLY from this fixed taxonomy — do not invent new labels:
+              Type: bug, enhancement, question, documentation, refactor
+              Domain: gameplay, ui/ux, performance
+              Priority: "priority: high", "priority: medium", "priority: low"
+              Complexity: "complexity: low", "complexity: medium", "complexity: high"
+              Status: needs-info (when the issue lacks enough detail to diagnose confidently)
+            - Pick exactly one Type label. Add a Domain label if applicable. Add a Priority
+              and Complexity label based on your best judgment. Add needs-info if relevant.
+            - Do not remove labels you didn't just add unless they clearly no longer apply
+              after re-reading an edited issue.
+
+            Diagnosis comment:
+            - Write the comment in GitHub-Flavored Markdown (GFM) that renders correctly in
+              the GitHub UI: use `##`/`###` headings, `-` bullet lists, fenced code blocks
+              with a language tag (e.g. ```js), tables and `- [ ]` checklists where useful,
+              and inline code (`` `game.js` ``) for file/function names.
+            - Use exactly this structure:
+              ## Resumen / Summary
+              (1-2 sentences, in the issue's language)
+              ## Diagnóstico técnico / Technical diagnosis
+              (likely root cause or what is being requested, grounded in the actual code)
+              ## Archivos probablemente afectados / Likely affected files
+              (bullet list referencing game.js/index.html/style.css and specific functions)
+              ## Enfoque sugerido / Suggested approach
+              (high-level steps for a future implementation — this will be used later to
+              actually build the fix/feature)
+              ## Preguntas abiertas / Open questions
+              (only if needed; correlates with the needs-info label — omit this section if
+              there are no open questions)
+            - End the comment with the exact hidden marker on its own line:
+              <!-- claude-triage -->
+
+            Idempotency (important — the issue may have just been edited):
+            - Before posting, check for an existing triage comment:
+              gh issue view ${{ github.event.issue.number }} --json comments
+              Look for a comment body containing the marker `<!-- claude-triage -->`.
+            - If one exists, UPDATE it instead of creating a new one, via:
+              gh api repos/${{ github.repository }}/issues/comments/<comment_id> -X PATCH -f body@=<file>
+              (write the new body to a temp file first, e.g. /tmp/triage-comment.md, and pass
+              it with `-f body@/tmp/triage-comment.md`)
+            - If none exists, create a new comment with:
+              gh issue comment ${{ github.event.issue.number }} --body-file /tmp/triage-comment.md
+          claude_args: |
+            --allowedTools "Read,Bash(gh issue view:*),Bash(gh issue edit:*),Bash(gh issue comment:*),Bash(gh api:*),Bash(gh label list:*)"
+            --max-turns 15
