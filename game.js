@@ -13,6 +13,11 @@ const COLORS = [
   '#e57373', // Z - red
   '#64b5f6', // J - pale blue
   '#ffb74d', // L - orange
+  '#f06292', // + pentominó - magenta
+  '#4db6ac', // U pentominó - teal
+  '#7986cb', // Y pentominó - índigo
+  '#ffd700', // single (recompensa) - dorado
+  '#90a4ae', // 3x3 hueca (reto) - gris pizarra
 ];
 
 const PIECES = [
@@ -24,7 +29,17 @@ const PIECES = [
   [[5,5,0],[0,5,5],[0,0,0]],                  // Z
   [[6,0,0],[6,6,6],[0,0,0]],                  // J
   [[0,0,7],[7,7,7],[0,0,0]],                  // L
+  [[0,8,0],[8,8,8],[0,8,0]],                  // + pentominó
+  [[9,0,9],[9,9,9]],                           // U pentominó
+  [[0,10],[10,10],[0,10],[0,10]],             // Y pentominó
+  [[11]],                                      // single (recompensa)
+  [[12,12,12],[12,0,12],[12,12,12]],          // 3x3 hueca (reto)
 ];
+
+const STANDARD_TYPES = 7;                  // tipos clásicos 1..7
+const OCCASIONAL_TYPES = [8, 9, 10, 12];   // +, U, Y, 3x3 hueca
+const OCCASIONAL_CHANCE = 0.15;            // frecuencia moderada
+const REWARD_TYPE = 11;                    // single tras Tetris
 
 const LINE_SCORES = [0, 100, 300, 500, 800];
 
@@ -42,6 +57,7 @@ const restartBtn = document.getElementById('restart-btn');
 const themeSwitch = document.getElementById('theme-switch');
 
 let board, current, next, score, lines, level, paused, gameOver, lastTime, dropAccum, dropInterval, animId;
+let pendingReward;
 let gridColor;
 
 function updateGridColor() {
@@ -52,10 +68,22 @@ function createBoard() {
   return Array.from({ length: ROWS }, () => new Array(COLS).fill(0));
 }
 
-function randomPiece() {
-  const type = Math.floor(Math.random() * 7) + 1;
+function makePiece(type) {
   const shape = PIECES[type].map(row => [...row]);
   return { type, shape, x: Math.floor(COLS / 2) - Math.floor(shape[0].length / 2), y: 0 };
+}
+
+function randomPiece() {
+  if (pendingReward) {
+    pendingReward = false;
+    return makePiece(REWARD_TYPE);
+  }
+  if (Math.random() < OCCASIONAL_CHANCE) {
+    const type = OCCASIONAL_TYPES[Math.floor(Math.random() * OCCASIONAL_TYPES.length)];
+    return makePiece(type);
+  }
+  const type = Math.floor(Math.random() * STANDARD_TYPES) + 1;
+  return makePiece(type);
 }
 
 function collide(shape, ox, oy) {
@@ -114,6 +142,7 @@ function clearLines() {
     score += (LINE_SCORES[cleared] || 0) * level;
     level = Math.floor(lines / 10) + 1;
     dropInterval = Math.max(100, 1000 - (level - 1) * 90);
+    if (cleared === 4) pendingReward = true;
     updateHUD();
   }
 }
@@ -270,6 +299,7 @@ function init() {
   level = 1;
   paused = false;
   gameOver = false;
+  pendingReward = false;
   dropInterval = 1000;
   dropAccum = 0;
   lastTime = performance.now();
