@@ -43,6 +43,31 @@ const REWARD_TYPE = 11;                    // single tras Tetris
 
 const LINE_SCORES = [0, 100, 300, 500, 800];
 
+// Paleta suavizada/desaturada para el skin Pastel, 1:1 con los índices de COLORS.
+const PASTEL_COLORS = [
+  null,
+  '#a8dfe6', // I
+  '#f3e2a6', // O
+  '#d3b0da', // T
+  '#bcdcb9', // S
+  '#eab8b6', // Z
+  '#b3d3f0', // J
+  '#f5d4ab', // L
+  '#f4bcd0', // + pentominó
+  '#a9d6d0', // U pentominó
+  '#c2c6ea', // Y pentominó
+  '#f5e6a0', // single (recompensa)
+  '#cdd6db', // 3x3 hueca (reto)
+];
+
+const SKINS = {
+  retro: { palette: COLORS, glow: false, rounded: false, texture: false, darkBg: false },
+  neon: { palette: COLORS, glow: true, rounded: false, texture: false, darkBg: true },
+  pastel: { palette: PASTEL_COLORS, glow: false, rounded: true, texture: false, darkBg: false },
+  pixel: { palette: COLORS, glow: false, rounded: false, texture: true, darkBg: false },
+};
+const NEON_BG = '#05050a';
+
 const canvas = document.getElementById('board');
 const ctx = canvas.getContext('2d');
 const nextCanvas = document.getElementById('next-canvas');
@@ -55,10 +80,19 @@ const overlayTitle = document.getElementById('overlay-title');
 const overlayScore = document.getElementById('overlay-score');
 const restartBtn = document.getElementById('restart-btn');
 const themeSwitch = document.getElementById('theme-switch');
+const skinSelect = document.getElementById('skin-select');
 
 let board, current, next, score, lines, level, paused, gameOver, lastTime, dropAccum, dropInterval, animId;
 let pendingReward;
 let gridColor;
+
+let activeSkin = 'retro';
+try {
+  const savedSkin = localStorage.getItem('tetris-skin');
+  if (savedSkin && SKINS[savedSkin]) activeSkin = savedSkin;
+} catch (e) {
+  activeSkin = 'retro';
+}
 
 function updateGridColor() {
   gridColor = getComputedStyle(document.documentElement).getPropertyValue('--grid-color').trim();
@@ -191,12 +225,77 @@ function updateHUD() {
   levelEl.textContent = level;
 }
 
+function roundedRectPath(context, x, y, w, h, r) {
+  if (typeof context.roundRect === 'function') {
+    context.beginPath();
+    context.roundRect(x, y, w, h, r);
+    return;
+  }
+  context.beginPath();
+  context.moveTo(x + r, y);
+  context.arcTo(x + w, y, x + w, y + h, r);
+  context.arcTo(x + w, y + h, x, y + h, r);
+  context.arcTo(x, y + h, x, y, r);
+  context.arcTo(x, y, x + w, y, r);
+  context.closePath();
+}
+
+function shadeColor(hex, amount) {
+  const num = parseInt(hex.replace('#', ''), 16);
+  let r = (num >> 16) + amount;
+  let g = ((num >> 8) & 0x00ff) + amount;
+  let b = (num & 0x0000ff) + amount;
+  r = Math.max(Math.min(255, r), 0);
+  g = Math.max(Math.min(255, g), 0);
+  b = Math.max(Math.min(255, b), 0);
+  return '#' + (0x1000000 + r * 0x10000 + g * 0x100 + b).toString(16).slice(1);
+}
+
+function drawPixelTexture(context, x, y, size, color) {
+  const bx = x * size + 1;
+  const by = y * size + 1;
+  const bw = size - 2;
+  const cell = bw / 4;
+  context.fillStyle = shadeColor(color, -30);
+  for (let i = 0; i < 4; i++) {
+    for (let j = 0; j < 4; j++) {
+      if ((i + j) % 2 === 0) {
+        context.fillRect(bx + i * cell, by + j * cell, cell, cell);
+      }
+    }
+  }
+}
+
 function drawBlock(context, x, y, colorIndex, size, alpha) {
   if (!colorIndex) return;
-  const color = COLORS[colorIndex];
+  const skin = SKINS[activeSkin] || SKINS.retro;
+  const color = skin.palette[colorIndex] || COLORS[colorIndex];
   context.globalAlpha = alpha ?? 1;
+
+  if (skin.glow) {
+    context.shadowBlur = 12;
+    context.shadowColor = color;
+  }
+
   context.fillStyle = color;
-  context.fillRect(x * size + 1, y * size + 1, size - 2, size - 2);
+  if (skin.rounded) {
+    roundedRectPath(context, x * size + 1, y * size + 1, size - 2, size - 2, 4);
+    context.fill();
+  } else {
+    context.fillRect(x * size + 1, y * size + 1, size - 2, size - 2);
+  }
+
+  // Reset shadow immediately after filling so it never bleeds into other
+  // draws (gridlines, highlight strip, next-piece preview, UI).
+  if (skin.glow) {
+    context.shadowBlur = 0;
+    context.shadowColor = 'transparent';
+  }
+
+  if (skin.texture) {
+    drawPixelTexture(context, x, y, size, color);
+  }
+
   // highlight
   context.fillStyle = 'rgba(255,255,255,0.12)';
   context.fillRect(x * size + 1, y * size + 1, size - 2, 4);
@@ -222,6 +321,10 @@ function drawGrid() {
 
 function draw() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (SKINS[activeSkin] && SKINS[activeSkin].darkBg) {
+    ctx.fillStyle = NEON_BG;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
   drawGrid();
 
   // board
@@ -245,6 +348,10 @@ function draw() {
 function drawNext() {
   const NB = 30;
   nextCtx.clearRect(0, 0, nextCanvas.width, nextCanvas.height);
+  if (SKINS[activeSkin] && SKINS[activeSkin].darkBg) {
+    nextCtx.fillStyle = NEON_BG;
+    nextCtx.fillRect(0, 0, nextCanvas.width, nextCanvas.height);
+  }
   const shape = next.shape;
   const offX = Math.floor((4 - shape[0].length) / 2);
   const offY = Math.floor((4 - shape.length) / 2);
@@ -343,5 +450,17 @@ themeSwitch.addEventListener('change', () => {
   updateGridColor();
 });
 
+skinSelect.addEventListener('change', () => {
+  activeSkin = SKINS[skinSelect.value] ? skinSelect.value : 'retro';
+  try {
+    localStorage.setItem('tetris-skin', activeSkin);
+  } catch (e) {
+    /* localStorage unavailable (e.g. private mode) — skin still applies for this session */
+  }
+  draw();
+  drawNext();
+});
+
+skinSelect.value = activeSkin;
 updateGridColor();
 init();
